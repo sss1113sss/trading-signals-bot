@@ -31,7 +31,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TEST_SIGNALS: ${{ vars.TEST_SIGNALS }}   # set the repo variable to "off" to stop TEST signals
           SHOW_LAST: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
-        run: python bot.py
+        run: python -u bot.py
       - run: |
           git config user.name github-actions && git config user.email actions@github.com
           for f in data/state.json data/signals_log.csv; do [ -f "$f" ] && git add "$f"; done; true

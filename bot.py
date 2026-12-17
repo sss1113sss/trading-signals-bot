@@ -7,6 +7,7 @@ State lives in data/state.json; every signal is logged in data/signals_log.csv.
 import csv
 import json
 import os
+import time
 from datetime import datetime, timezone
 
 import pandas as pd
@@ -135,6 +136,8 @@ def main():
         print("no chat id yet" if not chat_id else "no strategy passed the backtest: no signals")
         return
 
+    from signals import gold
+    gold.DEADLINE = time.time() + int(os.getenv("DOWNLOAD_BUDGET_S", "600"))
     frames = {}
     for s in symbols:
         for tf in sorted({x["tf"] for x in sel}):

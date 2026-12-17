@@ -24,7 +24,7 @@ jobs:
           path: data/live
           key: gold-live-${{ github.run_id }}
           restore-keys: gold-live-
-      - run: python research.py
+      - run: python -u research.py
       - run: |
           git config user.name github-actions && git config user.email actions@github.com
           git add reports signals/selected.json

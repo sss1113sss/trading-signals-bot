@@ -27,18 +27,29 @@ _S.headers.update(UA)
 FAILED = []  # files that could not be downloaded (reported, never silently skipped)
 
 
-def _get(url, tries=5):
+DEADLINE = None  # time.time() after which no more downloads are started (live bot)
+
+
+def _get(url, tries=4):
+    name = url.rsplit("/datafeed/", 1)[-1]
     for k in range(tries):
+        if DEADLINE and time.time() > DEADLINE:
+            print("  time budget used up, skipping", name, flush=True)
+            break
+        t0 = time.time()
         try:
-            r = _S.get(url, timeout=(20, 90))
+            r = _S.get(url, timeout=(10, 40))
+            dt = time.time() - t0
+            if dt > 8:
+                print(f"  slow {name}: {dt:.0f}s, HTTP {r.status_code}", flush=True)
             if r.status_code == 404:
                 return b""
             if r.status_code == 200:
                 return lzma.decompress(r.content) if r.content else b""
+            print(f"  {name}: HTTP {r.status_code}", flush=True)
         except (requests.RequestException, lzma.LZMAError) as e:
-            if k == tries - 1:
-                print("  dukascopy", url.rsplit("/datafeed/", 1)[-1], e)
-        time.sleep(3 * (k + 1))
+            print(f"  {name}: {type(e).__name__} after {time.time() - t0:.0f}s", flush=True)
+        time.sleep(2 * (k + 1))
     FAILED.append(url.rsplit("/datafeed/", 1)[-1])
     return b""
 
