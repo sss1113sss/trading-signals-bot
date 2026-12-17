@@ -1,0 +1,143 @@
+"""Free XAUUSD (spot gold) prices from Dukascopy's public datafeed. No key needed.
+
+Dukascopy files (LZMA-compressed .bi5, big-endian records, BID prices, UTC, months 0-based):
+  {Y}/{M}/BID_candles_hour_1.bi5        hour candles of a whole month
+  {Y}/{M}/{D}/BID_candles_min_1.bi5     minute candles of one day
+  {Y}/{M}/{D}/{H}h_ticks.bi5            ticks of one hour
+Candle record: uint32 seconds-offset, open, close, low, high (uint32 points), float32 volume.
+Tick record:   uint32 ms-offset, ask, bid (uint32 points), float32 askvol, bidvol.
+MT5 charts show BID prices too, so levels match a broker chart up to its own spread.
+Fallback: Yahoo Finance gold futures (GC=F), last ~2 years, close to spot but not equal.
+"""
+import lzma
+import struct
+import time
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import pandas as pd
+import requests
+
+BASE = "https://datafeed.dukascopy.com/datafeed/{sym}"
+UA = {"User-Agent": "Mozilla/5.0 (signals-bot)"}
+_S = requests.Session()
+_S.headers.update(UA)
+
+
+def _get(url, tries=3):
+    for k in range(tries):
+        try:
+            r = _S.get(url, timeout=30)
+            if r.status_code == 404:
+                return b""
+            if r.status_code == 200:
+                return lzma.decompress(r.content) if r.content else b""
+        except (requests.RequestException, lzma.LZMAError) as e:
+            if k == tries - 1:
+                print("  dukascopy", url.rsplit("/datafeed/", 1)[-1], e)
+        time.sleep(1 + k)
+    return b""
+
+
+def _scale(raw):
+    """Points -> price. Gold uses 3 decimals; checked against a plausible range anyway."""
+    med = float(np.median(raw))
+    for f in (1000, 100, 10, 10000, 100000, 1):
+        if 200 <= med / f <= 20000:
+            return f
+    return 1000
+
+
+def _candles(buf, t0):
+    if not buf:
+        return []
+    n = len(buf) // 24
+    rec = struct.unpack(">" + "IIIIIf" * n, buf[: n * 24])
+    a = np.array(rec, dtype=float).reshape(n, 6)
+    f = _scale(a[:, 1])
+    out = []
+    for s, o, c, lo, hi, v in a:
+        if v <= 0:  # market closed (weekend / holiday filler)
+            continue
+        out.append((t0 + timedelta(seconds=int(s)), o / f, hi / f, lo / f, c / f, v))
+    return out
+
+
+def _ticks_to_hour(buf, t0):
+    if not buf:
+        return []
+    n = len(buf) // 20
+    a = np.array(struct.unpack(">" + "IIIff" * n, buf[: n * 20]), dtype=float).reshape(n, 5)
+    bid = a[:, 2] / _scale(a[:, 2])
+    return [(t0, bid[0], bid.max(), bid.min(), bid[-1], float(a[:, 4].sum()))]
+
+
+def _month(sym, y, m):
+    t0 = datetime(y, m, 1, tzinfo=timezone.utc)
+    return _candles(_get(f"{BASE.format(sym=sym)}/{y}/{m - 1:02d}/BID_candles_hour_1.bi5"), t0)
+
+
+def _day_hours(sym, d):
+    """One day as hour candles, built from minute candles."""
+    t0 = datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
+    rows = _candles(_get(f"{BASE.format(sym=sym)}/{d.year}/{d.month - 1:02d}/{d.day:02d}/BID_candles_min_1.bi5"), t0)
+    if not rows:
+        return []
+    df = _df(rows)
+    return list(df.resample("1h").agg({"open": "first", "high": "max", "low": "min", "close": "last",
+                                       "volume": "sum"}).dropna().itertuples(name=None))
+
+
+def _hour(sym, t):
+    return _ticks_to_hour(_get(f"{BASE.format(sym=sym)}/{t.year}/{t.month - 1:02d}/{t.day:02d}/{t.hour:02d}h_ticks.bi5"), t)
+
+
+def _df(rows):
+    df = pd.DataFrame(rows, columns=["time", "open", "high", "low", "close", "volume"])
+    df["time"] = pd.to_datetime(df["time"], utc=True)
+    return df.drop_duplicates("time").sort_values("time").set_index("time").astype(float)
+
+
+def hourly(sym="XAUUSD", start=None, end=None):
+    """Closed 1h candles from `start` to now: month files, then day files, then today's ticks."""
+    now = datetime.now(timezone.utc)
+    end = end or now
+    start = start or datetime(2018, 1, 1, tzinfo=timezone.utc)
+    rows = []
+    y, m = start.year, start.month
+    while (y, m) <= (end.year, end.month):
+        cur = (y, m) == (now.year, now.month)
+        part = [] if cur else _month(sym, y, m)
+        if not part and (now - datetime(y, m, 1, tzinfo=timezone.utc)).days < 70:
+            d = datetime(y, m, 1, tzinfo=timezone.utc)
+            while d.month == m and d.date() < now.date():
+                part += _day_hours(sym, d)
+                d += timedelta(days=1)
+        rows += part
+        m += 1
+        if m == 13:
+            y, m = y + 1, 1
+    if end >= now - timedelta(hours=1):
+        t = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
+        while t + timedelta(hours=1) <= now:
+            rows += _hour(sym, t)
+            t += timedelta(hours=1)
+    df = _df(rows) if rows else pd.DataFrame()
+    if not df.empty:
+        df = df[(df.index >= pd.Timestamp(start)) & (df.index + pd.Timedelta(hours=1) <= pd.Timestamp(now))]
+    df.attrs["source"] = "dukascopy"
+    return df
+
+
+def yahoo_hourly(ticker="GC=F"):
+    r = _S.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}",
+               params={"range": "730d", "interval": "60m"}, timeout=30)
+    r.raise_for_status()
+    res = r.json()["chart"]["result"][0]
+    q = res["indicators"]["quote"][0]
+    df = pd.DataFrame({"open": q["open"], "high": q["high"], "low": q["low"], "close": q["close"],
+                       "volume": q["volume"]}, index=pd.to_datetime(res["timestamp"], unit="s", utc=True)).dropna()
+    now = pd.Timestamp.now(tz="UTC")
+    df = df[df.index + pd.Timedelta(hours=1) <= now].astype(float)
+    df.attrs["source"] = "yahoo GC=F (фьючерс)"
+    return df

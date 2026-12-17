@@ -1,0 +1,27 @@
+name: Research - backtest strategies
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "40 2 1 * *"   # 1st of every month: re-check strategies on fresh data
+
+permissions:
+  contents: write
+
+concurrency: {group: repo-writes, cancel-in-progress: false}
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11", cache: pip}
+      - run: pip install -q -r requirements.txt
+      - run: python research.py
+      - run: |
+          git config user.name github-actions && git config user.email actions@github.com
+          git add reports signals/selected.json
+          git diff --cached --quiet || git commit -m "Research results $(date -u +%F)"
+          git pull --rebase origin main && git push
