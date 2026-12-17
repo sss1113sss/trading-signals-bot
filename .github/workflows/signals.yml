@@ -14,12 +14,17 @@ concurrency: {group: repo-writes, cancel-in-progress: false}
 jobs:
   signals:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.11", cache: pip}
       - run: pip install -q -r requirements.txt
+      - uses: actions/cache@v4   # price store, so each run downloads only new hours
+        with:
+          path: data/live
+          key: gold-live-${{ github.run_id }}
+          restore-keys: gold-live-
       - name: Run bot
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -29,6 +34,6 @@ jobs:
         run: python bot.py
       - run: |
           git config user.name github-actions && git config user.email actions@github.com
-          git add data/state.json data/signals_log.csv 2>/dev/null || true
+          for f in data/state.json data/signals_log.csv; do [ -f "$f" ] && git add "$f"; done; true
           git diff --cached --quiet || git commit -m "Signals state $(date -u +%FT%H:%M)"
           git pull --rebase origin main && git push

@@ -103,35 +103,40 @@ def _df(rows):
 
 
 def hourly(sym="XAUUSD", start=None, end=None):
-    """Closed 1h candles from `start` to now: month files, then day files, then today's ticks."""
+    """Closed 1h candles from `start` to now.
+    Past months: one month file each. This month: day files. Yesterday and today: hour tick
+    files (day files can appear late). Only what is after `start` is downloaded."""
     now = datetime.now(timezone.utc)
     end = end or now
     start = start or datetime(2018, 1, 1, tzinfo=timezone.utc)
+    today = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
+    recent_from = today - timedelta(days=1)
     rows = []
     y, m = start.year, start.month
     while (y, m) <= (end.year, end.month):
-        cur = (y, m) == (now.year, now.month)
-        n0 = len(FAILED)
-        part = [] if cur else _month(sym, y, m)
-        if not part and not cur and len(FAILED) > n0:
-            time.sleep(10)  # one more try after a pause: the server sometimes stalls
+        m0 = datetime(y, m, 1, tzinfo=timezone.utc)
+        m1 = datetime(y + (m == 12), m % 12 + 1, 1, tzinfo=timezone.utc)
+        part = []
+        if m1 <= recent_from and (now - m1).days > 3:  # a whole past month
+            n0 = len(FAILED)
             part = _month(sym, y, m)
-            if part:
-                del FAILED[n0:]
-        if not part and (now - datetime(y, m, 1, tzinfo=timezone.utc)).days < 70:
-            d = datetime(y, m, 1, tzinfo=timezone.utc)
-            while d.month == m and d.date() < now.date():
+            if not part and len(FAILED) > n0:
+                time.sleep(10)  # one more try after a pause: the server sometimes stalls
+                part = _month(sym, y, m)
+                if part:
+                    del FAILED[n0:]
+        if not part:  # this month, or a month whose file is not out yet: day by day
+            d = max(m0, datetime(start.year, start.month, start.day, tzinfo=timezone.utc))
+            while d < min(m1, recent_from):
                 part += _day_hours(sym, d)
                 d += timedelta(days=1)
         rows += part
-        m += 1
-        if m == 13:
-            y, m = y + 1, 1
-    if end >= now - timedelta(hours=1):
-        t = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
-        while t + timedelta(hours=1) <= now:
+        y, m = m1.year, m1.month
+    t = max(recent_from, start.replace(minute=0, second=0, microsecond=0))
+    while t + timedelta(hours=1) <= min(now, end + timedelta(hours=1)):
+        if t.weekday() != 5:  # Saturday: market closed
             rows += _hour(sym, t)
-            t += timedelta(hours=1)
+        t += timedelta(hours=1)
     df = _df(rows) if rows else pd.DataFrame()
     if not df.empty:
         df = df[(df.index >= pd.Timestamp(start)) & (df.index + pd.Timedelta(hours=1) <= pd.Timestamp(now))]

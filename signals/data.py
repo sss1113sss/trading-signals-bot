@@ -130,18 +130,44 @@ def history(symbol, start="2021-01", end=None, tf="1h"):
 
 # ---------- recent bars for the live bot ----------
 
+LIVE = os.path.join(os.path.dirname(__file__), "..", "data", "live")
+_LIVE_MEM = {}
+
+
+def live_hourly(symbol, days):
+    """Hourly gold kept in data/live (GitHub Actions cache). Each run downloads only new hours."""
+    from . import gold
+    if symbol in _LIVE_MEM:
+        return _LIVE_MEM[symbol]
+    os.makedirs(LIVE, exist_ok=True)
+    path = os.path.join(LIVE, f"{symbol}_1h.csv.gz")
+    now = pd.Timestamp.now(tz="UTC")
+    old = pd.read_csv(path, index_col=0, parse_dates=True) if os.path.exists(path) else pd.DataFrame()
+    since = now - pd.Timedelta(days=days)
+    start = old.index[-1] + pd.Timedelta(hours=1) if len(old) and old.index[-1] > since else since
+    try:
+        new = gold.hourly(symbol, start.to_pydatetime())
+    except Exception as e:
+        print("  dukascopy live failed:", e)
+        new = pd.DataFrame()
+    df = pd.concat([old, new]) if len(old) else new
+    if df.empty:
+        df = gold.yahoo_hourly()
+    else:
+        df = df[~df.index.duplicated(keep="last")].sort_index()
+        df = df[df.index >= since - pd.Timedelta(days=30)]
+        df.to_csv(path, compression="gzip")
+        df.attrs["source"] = "dukascopy"
+        print(f"  {symbol}: {len(new)} new hours, last bar {df.index[-1]}")
+    _LIVE_MEM[symbol] = df
+    return df
+
+
 def recent(symbol, tf, bars=1000):
     """Last `bars` CLOSED candles. The still-forming candle is dropped."""
     if is_fx(symbol):
-        from . import gold
         days = int(bars * TF_MIN[tf] / 60 / 22 * 7 / 5) + 10  # ~22 trading hours a day, 5 days a week
-        try:
-            df = gold.hourly(symbol, datetime.now(timezone.utc) - pd.Timedelta(days=days))
-        except Exception as e:
-            print("  dukascopy live failed:", e)
-            df = pd.DataFrame()
-        if df.empty:
-            df = gold.yahoo_hourly()
+        df = live_hourly(symbol, days)
         src = df.attrs.get("source")
         if tf != "1h":
             df = resample(df, tf, "22h")

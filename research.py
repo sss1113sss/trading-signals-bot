@@ -63,6 +63,11 @@ def main():
     if not hist:
         sys.exit("no data")
 
+    for s, df in hist.items():  # seed the live bot's price store so it starts fast
+        if data.is_fx(s) and df.attrs.get("source") == "dukascopy":
+            os.makedirs(data.LIVE, exist_ok=True)
+            df[df.index >= df.index[-1] - pd.Timedelta(days=750)].to_csv(
+                os.path.join(data.LIVE, f"{s}_1h.csv.gz"), compression="gzip")
     rows, per_market = evaluate(hist, verbose=True)
     luck = random_control(hist)
     _save(rows, per_market, hist, luck)
