@@ -56,15 +56,31 @@ def handle_commands(state, chat_id, sel):
             continue  # the bot talks only to its owner
         if text.startswith("/start") or text.startswith("/status"):
             lines = ["Бот работает. Стратегии в работе:"] + [
-                f"• {BY_KEY[s['strategy']].name} ({s['tf']}): винрейт {s['oos_winrate']:.0%}, "
-                f"PF {s['oos_pf']:.2f} на проверке" for s in sel] if sel else [
+                f"• {'🧪 ТЕСТ ' if s.get('test') else ''}{BY_KEY[s['strategy']].name} ({s['tf']}): "
+                f"2024+ винрейт {s['oos_winrate']:.0%}, PF {s['oos_pf']:.2f}" for s in sel] if sel else [
                 "Ни одна стратегия не прошла проверку, поэтому сигналов нет. Подробности в reports/RESULTS.md."]
             tg.send(cid, "\n".join(lines), disclaimer=False)
+        elif text.startswith("/stats"):
+            tg.send(cid, forward_stats(), disclaimer=False)
         elif text.startswith("/open"):
             op = state.get("open", [])
             tg.send(cid, "Открытых сигналов нет." if not op else "\n".join(
                 f"• {o['symbol']} {o['tf']} {'BUY' if o['side'] == 1 else 'SELL'} от {fmt(o['entry'])} ({BY_KEY[o['strategy']].name})"
                 for o in op), disclaimer=False)
+
+
+def forward_stats():
+    """Results of the signals the bot actually sent (forward test)."""
+    if not os.path.exists(LOG):
+        return "Закрытых сигналов пока нет."
+    df = pd.read_csv(LOG)
+    lines = ["Результаты отправленных сигналов (после комиссии):"]
+    for (k, tf), g in df.groupby(["strategy", "tf"]):
+        w, l = g.result[g.result > 0].sum(), -g.result[g.result <= 0].sum()
+        pf = f"{w / l:.2f}" if l > 0 else "∞"
+        lines.append(f"• {BY_KEY[k].name} ({tf}): {len(g)} сделок, винрейт {(g.result > 0).mean():.0%}, "
+                     f"PF {pf}, сумма {g.result.sum() * 100:+.2f}%")
+    return "\n".join(lines)
 
 
 def check_exit(o, df, st, rules):
@@ -103,11 +119,14 @@ def log_row(row):
 
 
 def main():
-    if not os.getenv("TELEGRAM_BOT_TOKEN"):
-        raise SystemExit("Нет секрета TELEGRAM_BOT_TOKEN")
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if tg.dry():
+        print("Нет секрета TELEGRAM_BOT_TOKEN: пробный запуск, сообщения только печатаются, состояние не сохраняется")
+        chat_id = "dry-run"
+        global STATE, LOG
+        STATE, LOG = "/tmp/state.json", "/tmp/signals_log.csv"
     cfg = load(SELECTED, {"symbols": [], "selected": []})
-    sel = cfg["selected"]
+    sel = cfg["selected"] + ([] if os.getenv("TEST_SIGNALS", "on").lower() == "off" else cfg.get("watch", []))
     symbols = os.getenv("SYMBOLS", ",".join(cfg["symbols"] or ["XAUUSD"])).split(",")
     state = load(STATE, {"open": [], "last_bar": {}})
     handle_commands(state, chat_id, sel)
@@ -162,6 +181,8 @@ def main():
             st = BY_KEY[x["strategy"]]
             if (st.key, s, tf) in busy:
                 continue
+            if os.getenv("SHOW_LAST"):  # test run: report what the last candle says
+                print(f"  {s} {tf} {st.key}: last bar {t}, close {df.close.iloc[-1]:.2f}, source {df.attrs.get('source')}")
             r = st.build(df)
             if bool(r.long.iloc[-1]) and not bool(r.short.iloc[-1]):
                 fired[1].append((st, x, float(r.atr.iloc[-1])))
@@ -185,7 +206,8 @@ def main():
                     sl = price - side * float(r_.sl_dist.iloc[-1])
                 if r_.tp_dist is not None:
                     tp = price + side * float(r_.tp_dist.iloc[-1])
-                lines.append(f"• {st.name}: на проверке винрейт {x['oos_winrate']:.0%}, PF {x['oos_pf']:.2f}, "
+                tag = "🧪 ТЕСТ (не прошла полную проверку 2018-2023) " if x.get("test") else ""
+                lines.append(f"• {tag}{st.name}: в 2024+ винрейт {x['oos_winrate']:.0%}, PF {x['oos_pf']:.2f}, "
                              f"в среднем {x['oos_expectancy'] * 100:+.2f}% за сделку")
                 lines.append(f"  Стоп: {fmt(sl) if sl else 'нет'} · Тейк: {fmt(tp) if tp else 'нет'} · {st.exit_text}")
                 state["open"].append({"strategy": st.key, "symbol": s, "tf": tf, "side": side, "entry": price,

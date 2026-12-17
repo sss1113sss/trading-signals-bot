@@ -34,6 +34,10 @@ HALF_MIN_PF = 1.05
 # ...and on OOS data it still has PF >= 1.1, positive expectancy and enough trades.
 OOS_MIN_PF = 1.1
 OOS_MIN_TRADES = 30
+# Candidates for a forward test: did well on 2024+ but failed the full check. The bot sends
+# them marked as TEST so their live results can be watched (best on an MT5 demo account).
+WATCH_MIN_OOS_PF = 1.3
+WATCH_MIN_OOS_TRADES = 40
 # Luck check: the same selection is run on random prices with gold's volatility.
 # Whatever "passes" there is pure luck, so it shows how many false finds to expect.
 RANDOM_RUNS = int(os.getenv("RANDOM_RUNS", "20"))
@@ -142,7 +146,14 @@ def _save(rows, per_market, hist, luck):
                  "oos_winrate": r["oos"]["winrate"], "oos_pf": r["oos"]["profit_factor"],
                  "oos_expectancy": r["oos"]["expectancy"], "oos_trades": r["oos"]["trades"]}
                 for r in rows if r["confirmed_oos"]]
-    json.dump({"symbols": list(hist), "selected": selected}, open("signals/selected.json", "w"), indent=1)
+    watch = [{"strategy": r["strategy"], "tf": r["tf"],
+              "oos_winrate": r["oos"]["winrate"], "oos_pf": r["oos"]["profit_factor"],
+              "oos_expectancy": r["oos"]["expectancy"], "oos_trades": r["oos"]["trades"],
+              "is_pf": r["is"].get("profit_factor"), "test": True}
+             for r in rows if not r["confirmed_oos"] and r["oos"].get("trades", 0) >= WATCH_MIN_OOS_TRADES
+             and r["oos"]["profit_factor"] >= WATCH_MIN_OOS_PF and r["oos"]["expectancy"] > 0]
+    json.dump({"symbols": list(hist), "selected": selected, "watch": watch},
+              open("signals/selected.json", "w"), indent=1)
     write_md(rows, hist, luck)
 
 
@@ -150,6 +161,8 @@ def write_md(rows, hist, luck):
     first = min(df.index[0] for df in hist.values()).date()
     last = max(df.index[-1] for df in hist.values()).date()
     src = ", ".join(f"{s}: {df.attrs.get('source', 'файлы')}" for s, df in hist.items())
+    from signals import gold
+    gaps = sorted(set(gold.FAILED))
     bh = []
     for s, df in hist.items():
         a = df[df.index >= SPLIT]
@@ -161,6 +174,7 @@ def write_md(rows, hist, luck):
          f"Рынки: {', '.join(hist)} (бесплатные данные: {src}). Период: {first} — {last}.",
          f"Обучение (IS): до {SPLIT.date()}, проверка (OOS): после. Издержки: {cost}.",
          f"Для сравнения, просто держать на проверочном периоде: {'; '.join(bh)}.",
+         f"Не скачались файлы: {', '.join(gaps)}." if gaps else "Все файлы данных скачались.",
          "Сигнал по закрытию свечи, вход по открытию следующей. Если в одной свече задеты и стоп и тейк, считается стоп.", "",
          "**Винрейт без прибыли ничего не значит.** Смотрите на PF (профит-фактор: >1 значит в плюсе) "
          "и матожидание (средний результат сделки после комиссий).", "",

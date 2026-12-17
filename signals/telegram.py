@@ -6,7 +6,17 @@ DISCLAIMER = ("⚠️ Не финансовый совет. Это автома�
               "он может оказаться убыточным. Решение и риск — ваши.")
 
 
+def dry():
+    """Without a token the bot only prints what it would send (used for test runs)."""
+    return not os.getenv("TELEGRAM_BOT_TOKEN")
+
+
 def _call(method, **params):
+    if dry():
+        if method == "sendMessage":
+            print("---- would send ----\n" + params["text"])
+            return {}
+        return []
     token = os.environ["TELEGRAM_BOT_TOKEN"]
     r = requests.post(API.format(token=token, method=method), json=params, timeout=30)
     r.raise_for_status()

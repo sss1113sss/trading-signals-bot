@@ -24,10 +24,13 @@ _S = requests.Session()
 _S.headers.update(UA)
 
 
-def _get(url, tries=3):
+FAILED = []  # files that could not be downloaded (reported, never silently skipped)
+
+
+def _get(url, tries=5):
     for k in range(tries):
         try:
-            r = _S.get(url, timeout=30)
+            r = _S.get(url, timeout=(20, 90))
             if r.status_code == 404:
                 return b""
             if r.status_code == 200:
@@ -35,7 +38,8 @@ def _get(url, tries=3):
         except (requests.RequestException, lzma.LZMAError) as e:
             if k == tries - 1:
                 print("  dukascopy", url.rsplit("/datafeed/", 1)[-1], e)
-        time.sleep(1 + k)
+        time.sleep(3 * (k + 1))
+    FAILED.append(url.rsplit("/datafeed/", 1)[-1])
     return b""
 
 
@@ -107,7 +111,13 @@ def hourly(sym="XAUUSD", start=None, end=None):
     y, m = start.year, start.month
     while (y, m) <= (end.year, end.month):
         cur = (y, m) == (now.year, now.month)
+        n0 = len(FAILED)
         part = [] if cur else _month(sym, y, m)
+        if not part and not cur and len(FAILED) > n0:
+            time.sleep(10)  # one more try after a pause: the server sometimes stalls
+            part = _month(sym, y, m)
+            if part:
+                del FAILED[n0:]
         if not part and (now - datetime(y, m, 1, tzinfo=timezone.utc)).days < 70:
             d = datetime(y, m, 1, tzinfo=timezone.utc)
             while d.month == m and d.date() < now.date():
