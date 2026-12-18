@@ -138,6 +138,13 @@ def main():
     symbols = os.getenv("SYMBOLS", ",".join(cfg["symbols"] or ["XAUUSD"])).split(",")
     state = load(STATE, {"open": [], "last_bar": {}})
     handle_commands(state, chat_id, sel)
+    if chat_id and not tg.dry() and state.get("welcomed") != chat_id:
+        names = "\n".join(f"• {'🧪 ТЕСТ ' if x.get('test') else ''}{BY_KEY[x['strategy']].name} ({x['tf']})" for x in sel)
+        tg.send(chat_id, "✅ Бот подключён. Сигналы по золоту XAUUSD будут приходить сюда, "
+                         "проверка идёт раз в час по будням.\nСтратегии в работе:\n" + (names or "нет") +
+                         "\nКоманды: /status, /open, /stats.")
+        state["welcomed"] = chat_id
+        print("welcome message sent")
     if not chat_id or not sel:
         json.dump(state, open(STATE, "w"), indent=1)
         print("no chat id yet" if not chat_id else "no strategy passed the backtest: no signals")
