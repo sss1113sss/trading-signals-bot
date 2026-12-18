@@ -1,0 +1,26 @@
+name: Research - gold M1/M5/M15 check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/signal-format"]
+    paths: ["intraday.py", ".github/workflows/intraday.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  intraday:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11", cache: pip}
+      - run: pip install -q -r requirements.txt
+      - run: python -u intraday.py
+      - run: |
+          git config user.name github-actions && git config user.email actions@github.com
+          git add reports/INTRADAY.md reports/intraday.json
+          git diff --cached --quiet || git commit -m "Intraday check $(date -u +%F)"
+          git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME"

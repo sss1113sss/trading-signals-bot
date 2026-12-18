@@ -8,7 +8,7 @@ import csv
 import json
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
@@ -16,6 +16,7 @@ from signals import data
 from signals import telegram as tg
 from signals.strategies import BY_KEY
 
+gold = None
 STATE = "data/state.json"
 LOG = "data/signals_log.csv"
 SELECTED = "signals/selected.json"
@@ -33,6 +34,44 @@ def fmt(p):
     if p >= 1000:
         return f"{p:,.2f}".replace(",", " ")
     return f"{p:.4f}" if p >= 1 else f"{p:.6f}"
+
+
+TF_RU = {"1h": "1 час", "4h": "4 часа", "1d": "1 день"}
+TASHKENT = timezone(timedelta(hours=5))
+
+
+def indicators_now(df):
+    from signals import indicators as ta
+    return {"rsi": float(ta.rsi(df.close, 14).iloc[-1]), "adx": float(ta.adx(df, 14).iloc[-1]),
+            "atr": float(ta.atr(df, 14).iloc[-1])}
+
+
+def signal_text(sym, tf, side, st, x, price, sl, tp, ind, bar_time, source):
+    """One signal per message, laid out like a typical MT5 signal channel, with real numbers only."""
+    tfr = TF_RU.get(tf, tf)
+    rr = ""
+    if sl and tp and price != sl:
+        k = abs(tp - price) / abs(price - sl)
+        rr = f" (R:R 1:{k:.2f}: риск {abs(price - sl):.2f} $, цель {abs(tp - price):.2f} $ на унцию)"
+    L = [f"{'🟢 BUY' if side == 1 else '🔴 SELL'} SIGNAL · {tfr}"]
+    if x.get("test"):
+        L.append("🧪 ТЕСТ: стратегия не прошла полную проверку 2018–2023")
+    L += ["", f"📊 Инструмент: {sym}", f"📐 Стратегия: {st.name}", f"⏰ Таймфрейм: {tfr}", "",
+          f"💰 Вход: {fmt(price)} (закрытие свечи, Bid)",
+          f"🔴 Стоп-лосс: {fmt(sl) if sl else 'нет, выход по правилу'}",
+          f"🎯 Тейк-профит: {fmt(tp) if tp else 'нет, выход по правилу'}{rr}",
+          f"📈 Винрейт на истории 2024–2026: {x['oos_winrate']:.0%} из {x['oos_trades']} сделок, PF {x['oos_pf']:.2f}",
+          f"🚪 Выход: {st.exit_text}", ""]
+    q = gold.LAST_QUOTE if gold else None
+    if q and not source.startswith("yahoo"):
+        L.append(f"💹 Последняя цена: Bid {fmt(q[1])} / Ask {fmt(q[2])} ({q[0].astimezone(TASHKENT):%H:%M} Ташкент)")
+        L.append(f"📊 Спред у поставщика данных: {round((q[2] - q[1]) * 100)} п., у вашего брокера в MT5 он свой")
+    elif source.startswith("yahoo"):
+        L.append("💹 Данные: фьючерс GC=F, цена у брокера в MT5 может отличаться на несколько долларов")
+    L += [f"📉 RSI: {ind['rsi']:.1f} | ADX: {ind['adx']:.1f} | ATR: {ind['atr']:.2f}", "",
+          f"⏰ Время сигнала: {datetime.now(timezone.utc).astimezone(TASHKENT):%Y-%m-%d %H:%M} (Ташкент), "
+          f"свеча с {bar_time.astimezone(TASHKENT):%H:%M}", "Бот сам напишет, когда сделку закрыть."]
+    return "\n".join(L)
 
 
 def handle_commands(state, chat_id, sel):
@@ -150,6 +189,7 @@ def main():
         print("no chat id yet" if not chat_id else "no strategy passed the backtest: no signals")
         return
 
+    global gold
     from signals import gold
     gold.DEADLINE = time.time() + int(os.getenv("DOWNLOAD_BUDGET_S", "600"))
     frames = {}
@@ -212,27 +252,18 @@ def main():
             if not lst:
                 continue
             price = float(df.close.iloc[-1])
-            lines = [f"{'🟢 BUY' if side == 1 else '🔴 SELL'} {s} · {tf}",
-                     f"Цена закрытия свечи (Bid): {fmt(price)}",
-                     f"Свеча: {t:%Y-%m-%d %H:%M} UTC", "", f"Совпало стратегий: {len(lst)}"]
+            ind = indicators_now(df)
             for st, x, a in lst:
+                r_ = st.build(df)
                 sl = price - side * st.sl_atr * a if st.sl_atr else None
                 tp = price + side * st.tp_atr * a if st.tp_atr else None
-                r_ = st.build(df)
                 if r_.sl_dist is not None:
                     sl = price - side * float(r_.sl_dist.iloc[-1])
                 if r_.tp_dist is not None:
                     tp = price + side * float(r_.tp_dist.iloc[-1])
-                tag = "🧪 ТЕСТ (не прошла полную проверку 2018-2023) " if x.get("test") else ""
-                lines.append(f"• {tag}{st.name}: в 2024+ винрейт {x['oos_winrate']:.0%}, PF {x['oos_pf']:.2f}, "
-                             f"в среднем {x['oos_expectancy'] * 100:+.2f}% за сделку")
-                lines.append(f"  Стоп: {fmt(sl) if sl else 'нет'} · Тейк: {fmt(tp) if tp else 'нет'} · {st.exit_text}")
+                tg.send(chat_id, signal_text(s, tf, side, st, x, price, sl, tp, ind, t, df.attrs.get("source", "")))
                 state["open"].append({"strategy": st.key, "symbol": s, "tf": tf, "side": side, "entry": price,
                                       "sl": sl, "tp": tp, "time": str(t), "checked": str(t), "bars": 0})
-            lines.append("Бот сам пришлёт сообщение, когда сигнал нужно закрыть.")
-            if df.attrs.get("source", "").startswith("yahoo"):
-                lines.append("Данные: фьючерс GC=F, цена у брокера в MT5 может отличаться на несколько долларов.")
-            tg.send(chat_id, "\n".join(lines))
             print("sent", s, tf, side, [st.key for st, _, _ in lst])
     json.dump(state, open(STATE, "w"), indent=1)
 

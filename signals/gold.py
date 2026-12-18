@@ -27,6 +27,7 @@ _S.headers.update(UA)
 FAILED = []  # files that could not be downloaded (reported, never silently skipped)
 
 
+LAST_QUOTE = None  # (time, bid, ask) of the newest tick downloaded in this run
 DEADLINE = None  # time.time() after which no more downloads are started (live bot)
 
 
@@ -83,7 +84,11 @@ def _ticks_to_hour(buf, t0):
         return []
     n = len(buf) // 20
     a = np.array(struct.unpack(">" + "IIIff" * n, buf[: n * 20]), dtype=float).reshape(n, 5)
-    bid = a[:, 2] / _scale(a[:, 2])
+    f = _scale(a[:, 2])
+    bid = a[:, 2] / f
+    global LAST_QUOTE  # last tick of the newest hour: shown as Bid/Ask/spread in signals
+    if LAST_QUOTE is None or t0 >= LAST_QUOTE[0]:
+        LAST_QUOTE = (t0 + timedelta(milliseconds=int(a[-1, 0])), float(a[-1, 2] / f), float(a[-1, 1] / f))
     return [(t0, bid[0], bid.max(), bid.min(), bid[-1], float(a[:, 4].sum()))]
 
 
