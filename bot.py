@@ -42,6 +42,7 @@ def handle_commands(state, chat_id, sel):
     except Exception as e:
         print("getUpdates failed:", e)
         return
+    print(f"new messages to the bot: {len(ups)}")
     for u in ups:
         state["update_offset"] = u["update_id"] + 1
         m = u.get("message") or {}
@@ -126,6 +127,12 @@ def main():
         chat_id = "dry-run"
         global STATE, LOG
         STATE, LOG = "/tmp/state.json", "/tmp/signals_log.csv"
+    else:
+        try:
+            print(f"Токен принят Telegram, бот @{tg.me().get('username')}; chat id {'задан' if chat_id else 'ещё не задан'}")
+        except Exception as e:
+            print("Токен не работает:", e)
+            raise SystemExit(1)
     cfg = load(SELECTED, {"symbols": [], "selected": []})
     sel = cfg["selected"] + ([] if os.getenv("TEST_SIGNALS", "on").lower() == "off" else cfg.get("watch", []))
     symbols = os.getenv("SYMBOLS", ",".join(cfg["symbols"] or ["XAUUSD"])).split(",")

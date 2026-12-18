@@ -18,9 +18,21 @@ def _call(method, **params):
             return {}
         return []
     token = os.environ["TELEGRAM_BOT_TOKEN"]
-    r = requests.post(API.format(token=token, method=method), json=params, timeout=30)
-    r.raise_for_status()
+    try:
+        r = requests.post(API.format(token=token, method=method), json=params, timeout=30)
+    except requests.RequestException as e:  # never let the URL (with the token) reach the logs
+        raise RuntimeError(f"Telegram {method}: network error {type(e).__name__}") from None
+    if not r.ok:
+        try:
+            desc = r.json().get("description", "")
+        except ValueError:
+            desc = ""
+        raise RuntimeError(f"Telegram {method}: HTTP {r.status_code} {desc}")
     return r.json()["result"]
+
+
+def me():
+    return _call("getMe")
 
 
 def send(chat_id, text, disclaimer=True):
