@@ -1,0 +1,127 @@
+//@version=5
+// Sweep Pro — одна улучшенная версия присланных индикаторов (Shoh Ake Bank, DTC, XAD ZigZag, Smart Liquidity Zones).
+// Те же правила, что у советника MT5 SweepProSignals.mq5 и у проверки indicator_research.py.
+// Без перерисовки: свинг используется только после закрытия его правых баров, сигнал — только на закрытой свече.
+// Не финансовый совет. Результаты проверки на истории — в отчёте, правило могло быть убыточным.
+indicator("Sweep Pro (без перерисовки)", "Sweep Pro", overlay = true, max_labels_count = 500, max_lines_count = 500)
+
+mode    = input.string("Сильная свеча", "Подтверждение", options = ["Сильная свеча", "Слом структуры (BOS)"])
+swingL  = input.int(5, "Свинг: баров слева и справа", minval = 2)
+useEma  = input.bool(true, "Только по тренду EMA 50 / 200")
+rr      = input.float(2.0, "Тейк в стопах (R:R 1:x)", step = 0.1)
+win     = input.int(3, "Сильная свеча не позже, баров")
+bosBars = input.int(10, "BOS не позже, баров")
+minRisk = input.float(2.7, "Минимальный стоп в цене (золото 2.7)")
+maxRisk = input.float(3.0, "Максимальный стоп, ATR")
+hFrom   = input.int(7, "Часы UTC: с")
+hTo     = input.int(20, "Часы UTC: до")
+
+isBos = mode == "Слом структуры (BOS)"
+w     = isBos ? bosBars : win
+a     = ta.atr(14)
+e50   = ta.ema(close, 50)
+e200  = ta.ema(close, 200)
+body  = math.abs(close - open)
+avgB  = ta.sma(body, 10)
+
+// подтверждённый свинг: строго выше L баров слева и не ниже L баров справа
+f_ph() =>
+    bool ok = bar_index >= 2 * swingL
+    if ok
+        for k = 0 to 2 * swingL
+            if k > swingL and high[k] >= high[swingL]
+                ok := false
+            if k < swingL and high[k] > high[swingL]
+                ok := false
+    ok
+f_pl() =>
+    bool ok = bar_index >= 2 * swingL
+    if ok
+        for k = 0 to 2 * swingL
+            if k > swingL and low[k] <= low[swingL]
+                ok := false
+            if k < swingL and low[k] < low[swingL]
+                ok := false
+    ok
+
+var float lsh = na
+var float lsl = na
+var bool usedH = true
+var bool usedL = true
+var bool bosH = true
+var bool bosL = true
+var int swH = -1000000
+var int swL = -1000000
+var float extH = na
+var float extL = na
+
+if f_ph()
+    lsh := high[swingL]
+    usedH := false
+    bosH := false
+if f_pl()
+    lsl := low[swingL]
+    usedL := false
+    bosL := false
+
+swpL = not usedL and low < lsl and close > lsl
+swpH = not usedH and high > lsh and close < lsh
+if swpL
+    usedL := true
+    swL := bar_index
+    extL := low
+if swpH
+    usedH := true
+    swH := bar_index
+    extH := high
+if bar_index - swL <= w
+    extL := math.min(extL, low)
+if bar_index - swH <= w
+    extH := math.max(extH, high)
+bullBos = not bosH and close > lsh
+bearBos = not bosL and close < lsl
+if bullBos
+    bosH := true
+if bearBos
+    bosL := true
+
+hr     = hour(time, "UTC")
+inHrs  = hr >= hFrom and hr < hTo
+up     = not useEma or (close > e200 and e50 > e200)
+dn     = not useEma or (close < e200 and e50 < e200)
+bull   = close > open and body > avgB and close > high[1]
+bear   = close < open and body > avgB and close < low[1]
+mr     = (isBos ? maxRisk + 1.0 : maxRisk) * a
+
+buyRaw  = inHrs and up and bar_index - swL <= w and (isBos ? bullBos : bull)
+sellRaw = inHrs and dn and bar_index - swH <= w and (isBos ? bearBos : bear) and not buyRaw
+
+slB = extL - 0.1 * a
+slS = extH + 0.1 * a
+buy  = buyRaw and close - slB >= minRisk and close - slB <= mr
+sell = sellRaw and slS - close >= minRisk and slS - close <= mr
+if buy
+    swL := -1000000
+if sell
+    swH := -1000000
+
+// сигнал фиксируется только на закрытой свече
+buyC  = buy and barstate.isconfirmed
+sellC = sell and barstate.isconfirmed
+
+if buyC
+    d = close - slB
+    label.new(bar_index, low, "BUY\nSL " + str.tostring(slB, format.mintick) + "\nTP " + str.tostring(close + rr * d, format.mintick),
+         style = label.style_label_up, yloc = yloc.belowbar, color = color.new(color.green, 0), textcolor = color.white, size = size.small)
+    line.new(bar_index, slB, bar_index + 15, slB, color = color.red)
+    line.new(bar_index, close + rr * d, bar_index + 15, close + rr * d, color = color.green)
+if sellC
+    d = slS - close
+    label.new(bar_index, high, "SELL\nSL " + str.tostring(slS, format.mintick) + "\nTP " + str.tostring(close - rr * d, format.mintick),
+         style = label.style_label_down, yloc = yloc.abovebar, color = color.new(color.red, 0), textcolor = color.white, size = size.small)
+    line.new(bar_index, slS, bar_index + 15, slS, color = color.red)
+    line.new(bar_index, close - rr * d, bar_index + 15, close - rr * d, color = color.green)
+
+plot(useEma ? e200 : na, "EMA 200", color = color.new(color.orange, 40))
+alertcondition(buyC, "Sweep Pro BUY", "Sweep Pro BUY {{ticker}} {{interval}} по {{close}}")
+alertcondition(sellC, "Sweep Pro SELL", "Sweep Pro SELL {{ticker}} {{interval}} по {{close}}")
