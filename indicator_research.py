@@ -531,16 +531,17 @@ def deep():
     L_ = ["# Sweep Pro 15m: подробная проверка", "",
           "Издержки 0.40 $. Случайный контроль: 200 прогонов со случайной стороной и временем входа, "
           "те же часы, то же число сделок и те же размеры стопа.", ""]
-    for tf in ("15m", "5m"):
+    for tf in os.getenv("DEEP_TFS", "15m,30m").split(","):
         df = resample(m1, tf)
         htf = htf_trend(df, "1h", tf)
-        for L, trend in ((5, "ema"), (10, "ema"), (5, "htf"), (5, "none")):
+        for L, trend, kind in ((5, "ema", "swp"), (10, "ema", "swp"), (5, "none", "swp"), (5, "ema", "bos"), (10, "ema", "bos")):
             for rr in (1.5, 2.0):
-                sig = sig_swp(df, L=L, trend=trend, rr=rr, htf=htf)
+                sig = sig_swp(df, L=L, trend=trend, rr=rr, htf=htf) if kind == "swp" else \
+                    sig_slz(df, L=L, trend=trend, rr=rr, mode="bos")
                 tr = evaluate(df, sig, MAXB[tf])
                 net = tr["gross"].values - 0.40
                 yrs = tr["time"].dt.year.values
-                L_ += [f"## {tf} L{L} {trend} 1:{rr:g}: {len(tr)} сделок, PF {f2(pf(net))}, итог {net.sum():.0f} $", "",
+                L_ += [f"## {tf} {'Sweep Pro' if kind == 'swp' else 'Sweep, затем BOS'} L{L} {trend} 1:{rr:g}: {len(tr)} сделок, PF {f2(pf(net))}, итог {net.sum():.0f} $", "",
                        "| Год | Сделок | PF | Винрейт | Итог $ |", "|---|---|---|---|---|"]
                 for y in sorted(set(yrs)):
                     x = net[yrs == y]
