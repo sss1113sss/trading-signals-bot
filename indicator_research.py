@@ -314,18 +314,22 @@ def sig_swp(df, L=5, trend="none", rr=2.0, htf=None, win=3, min_risk=2.7, hours=
     return out
 
 
-def sig_random(df, like, seed, rr=2.0):
-    """Control: same number of trades, same hours, random side, same stop distances (shuffled)."""
+def sig_random(df, like, seed, rr=2.0, side=None):
+    """Control: same number of trades, same hours, random side, same stop distances (shuffled).
+    side: optional +1/-1/0 array; then entries only where it is not 0, in its direction."""
     rng = np.random.default_rng(seed)
     c = df["close"].values
     hr = df.index.hour.values
-    ok = np.where((hr >= 7) & (hr < 20))[0]
+    m = (hr >= 7) & (hr < 20)
+    if side is not None:
+        m &= side != 0
+    ok = np.where(m)[0]
     ok = ok[ok > 201]
     idx = np.sort(rng.choice(ok, size=min(len(like), len(ok)), replace=False))
     risks = rng.permutation([abs(e - s) for _, _, e, s, _ in like])[:len(idx)]
     out = []
     for i, r in zip(idx, risks):
-        d = 1 if rng.random() < .5 else -1
+        d = (1 if rng.random() < .5 else -1) if side is None else int(side[i])
         out.append((int(i), d, c[i], c[i] - d * r, c[i] + d * rr * r))
     return out
 
@@ -437,5 +441,53 @@ def write_md(rows, info, pick):
     open(OUT_MD, "w").write("\n".join(L))
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and not os.getenv("DEEP"):
     main()
+
+
+# ------------------------------------------------------------------ deep check of the 15m candidates
+
+def deep():
+    """Run with DEEP=1. Per-year and long/short split for the 15m sweep variants with the EMA filter,
+    and how often 200 random-entry runs (same trades count, hours, stop sizes) do as well."""
+    m1 = gold_minutes()
+    m1 = m1[~m1.index.duplicated()]
+    L_ = ["# Sweep Pro 15m: подробная проверка", "",
+          "Издержки 0.40 $. Случайный контроль: 200 прогонов со случайной стороной и временем входа, "
+          "те же часы, то же число сделок и те же размеры стопа.", ""]
+    for tf in ("15m", "5m"):
+        df = resample(m1, tf)
+        htf = htf_trend(df, "1h", tf)
+        for L, trend in ((5, "ema"), (10, "ema"), (5, "htf"), (5, "none")):
+            for rr in (1.5, 2.0):
+                sig = sig_swp(df, L=L, trend=trend, rr=rr, htf=htf)
+                tr = evaluate(df, sig, MAXB[tf])
+                net = tr["gross"].values - 0.40
+                yrs = tr["time"].dt.year.values
+                L_ += [f"## {tf} L{L} {trend} 1:{rr:g}: {len(tr)} сделок, PF {f2(pf(net))}, итог {net.sum():.0f} $", "",
+                       "| Год | Сделок | PF | Винрейт | Итог $ |", "|---|---|---|---|---|"]
+                for y in sorted(set(yrs)):
+                    x = net[yrs == y]
+                    L_.append(f"| {y} | {len(x)} | {f2(pf(x))} | {pc((x > 0).mean())} | {x.sum():.0f} |")
+                for d, nm in ((1, "Покупки"), (-1, "Продажи")):
+                    x = net[tr["dir"].values == d]
+                    L_.append(f"| {nm} | {len(x)} | {f2(pf(x))} | {pc((x > 0).mean()) if len(x) else '–'} | {x.sum():.0f} |")
+                c_, e50, e200 = df["close"].values, ema(df["close"].values, 50), ema(df["close"].values, 200)
+                side = np.where((c_ > e200) & (e50 > e200), 1, np.where((c_ < e200) & (e50 < e200), -1, 0))
+                p = pf(net) or 0
+                L_.append("")
+                for nm, sd in (("Случайные входы", None), ("Случайные входы по тренду EMA", side)):
+                    rnd = []
+                    for seed in range(200):
+                        t2 = evaluate(df, sig_random(df, sig, 1000 + seed, rr=rr, side=sd), MAXB[tf])
+                        rnd.append(pf(t2["gross"].values - 0.40) or 0)
+                    rnd = np.array(rnd)
+                    L_.append(f"{nm}: средний PF {rnd.mean():.2f}, 95-й процентиль {np.percentile(rnd, 95):.2f}, "
+                              f"не хуже этого варианта: {(rnd >= p).mean() * 100:.0f}% прогонов.")
+                L_.append("")
+                print(L_[-2], flush=True)
+    open("reports/INDICATORS_DEEP.md", "w").write("\n".join(L_))
+
+
+if __name__ == "__main__" and os.getenv("DEEP"):
+    deep()
