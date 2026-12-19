@@ -29,7 +29,9 @@ COSTS = (0.40, 0.20)
 OUT_MD = "reports/INDICATORS.md"
 OUT_JSON = "reports/indicators.json"
 TFS = os.getenv("TFS", "1m,5m,15m,1h").split(",")
-MAXB = {"1m": 600, "5m": 400, "15m": 300, "1h": 200}
+MAXB = {"1m": 600, "5m": 400, "15m": 300, "30m": 250, "1h": 200}
+OUT_MD = os.getenv("OUT_MD", OUT_MD)
+OUT_JSON = os.getenv("OUT_JSON", OUT_JSON)
 
 
 # ------------------------------------------------------------------ indicators
@@ -314,6 +316,68 @@ def sig_swp(df, L=5, trend="none", rr=2.0, htf=None, win=3, min_risk=2.7, hours=
     return out
 
 
+def sig_slz(df, L=5, trend="none", rr=2.0, mode="sweep", k=10, min_risk=2.7, hours=(7, 20)):
+    """Smart-Liquidity-Zones-like rules, rebuilt from the user's screenshot (zones at swings,
+    'SSL/BSL SWEEP' when a wick goes through a zone and the bar closes back, 'BOS' when a close
+    breaks a swing). mode='sweep': trade the sweep bar itself. mode='bos': after a sweep within k bars,
+    trade the first break of structure the other way (sweep -> BOS), stop beyond the swept extreme."""
+    o, h, l, c = (df[x].values for x in ("open", "high", "low", "close"))
+    ph, pl = pivots(h, l, L)
+    a = atr(h, l, c, 14)
+    e50, e200 = ema(c, 50), ema(c, 200)
+    hr = df.index.hour.values
+    lsh = lsl = np.nan
+    used_h = used_l = True
+    bos_h = bos_l = True
+    swl = swh = -10 ** 9
+    ext_l = ext_h = np.nan
+    out = []
+    for i in range(201, len(c)):
+        if not np.isnan(ph[i]):
+            lsh, used_h, bos_h = ph[i], False, False
+        if not np.isnan(pl[i]):
+            lsl, used_l, bos_l = pl[i], False, False
+        sl_sweep = not used_l and l[i] < lsl and c[i] > lsl
+        sh_sweep = not used_h and h[i] > lsh and c[i] < lsh
+        if sl_sweep:
+            used_l, swl, ext_l = True, i, l[i]
+        if sh_sweep:
+            used_h, swh, ext_h = True, i, h[i]
+        if i - swl <= k:
+            ext_l = min(ext_l, l[i])
+        if i - swh <= k:
+            ext_h = max(ext_h, h[i])
+        bull_bos = not bos_h and c[i] > lsh
+        bear_bos = not bos_l and c[i] < lsl
+        if bull_bos:
+            bos_h = True
+        if bear_bos:
+            bos_l = True
+        if not (hours[0] <= hr[i] < hours[1]):
+            continue
+        if trend == "ema":
+            up, dn = c[i] > e200[i] and e50[i] > e200[i], c[i] < e200[i] and e50[i] < e200[i]
+        else:
+            up = dn = True
+        if mode == "sweep":
+            buy, sell = sl_sweep and up, sh_sweep and dn
+        else:
+            buy, sell = bull_bos and i - swl <= k and up, bear_bos and i - swh <= k and dn
+        if buy:
+            sl = ext_l - 0.1 * a[i]
+            d = c[i] - sl
+            if min_risk <= d <= 4 * a[i]:
+                out.append((i, 1, c[i], sl, c[i] + rr * d))
+                swl = -10 ** 9
+        elif sell:
+            sl = ext_h + 0.1 * a[i]
+            d = sl - c[i]
+            if min_risk <= d <= 4 * a[i]:
+                out.append((i, -1, c[i], sl, c[i] - rr * d))
+                swh = -10 ** 9
+    return out
+
+
 def sig_random(df, like, seed, rr=2.0, side=None):
     """Control: same number of trades, same hours, random side, same stop distances (shuffled).
     side: optional +1/-1/0 array; then entries only where it is not 0, in its direction."""
@@ -389,7 +453,7 @@ def main():
         conf5, _ = run_zz(df, tp1=5.0)
         add("ZZ", "ZigZag Confirmed, выход на TP1 5 $", tf, conf5)
         # SWP grid (only where it makes sense)
-        if tf in ("5m", "15m", "1h"):
+        if tf in ("5m", "15m", "30m", "1h"):
             htf = htf_trend(df, "4h" if tf == "1h" else "1h", tf)
             for L in (5, 10):
                 for trend in ("none", "ema", "htf"):
@@ -399,6 +463,18 @@ def main():
                         r = add("SWP", nm, tf, evaluate(df, sig, mb),
                                 {"L": L, "trend": trend, "rr": rr})
                         swp_all.append((r, df, sig))
+            if os.getenv("SLZ"):
+                for L in (5, 10):
+                    for trend in ("none", "ema"):
+                        for rr in (1.5, 2.0):
+                            for mode, nm in (("sweep", "Зоны ликвидности: вход на SWEEP"),
+                                             ("bos", "Зоны ликвидности: SWEEP, затем BOS")):
+                                sig = sig_slz(df, L=L, trend=trend, rr=rr, mode=mode)
+                                grp = "SLZ" if mode == "sweep" else "SBOS"
+                                r = add(grp, f"{nm} L{L} {trend} 1:{rr:g}", tf, evaluate(df, sig, mb),
+                                        {"L": L, "trend": trend, "rr": rr})
+                                if mode == "bos":
+                                    swp_all.append((r, df, sig))
             # random control, three seeds, matched to the busiest variant
             like = max((s for r, d, s in swp_all if r["tf"] == tf), key=len)
             for seed in (1, 2, 3):

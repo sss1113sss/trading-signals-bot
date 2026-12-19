@@ -24,10 +24,10 @@ jobs:
           key: m1cache-${{ github.run_id }}
           restore-keys: m1cache-
       - run: python -u indicator_research.py
-        env: {ASSETS: XAUUSD, DEEP: "1"}
+        env: {ASSETS: XAUUSD, TFS: "15m,30m,1h", SLZ: "1", OUT_MD: reports/INDICATORS_M30.md, OUT_JSON: reports/indicators_m30.json}
       - if: always()
         run: |
           git config user.name github-actions && git config user.email actions@github.com
-          git add reports/INDICATORS.md reports/indicators.json reports/INDICATORS_DEEP.md || true
+          git add reports/INDICATORS.md reports/indicators.json reports/INDICATORS_DEEP.md reports/INDICATORS_M30.md reports/indicators_m30.json || true
           git diff --cached --quiet || git commit -m "Indicator research $(date -u +%F)"
           git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME"
