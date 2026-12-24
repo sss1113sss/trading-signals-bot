@@ -1,0 +1,2 @@
+strategy,symbol,tf,side,entry_time,entry,exit_time,exit,reason,result
+donchian,XAUUSD,4h,-1,2026-12-22 06:00:00+00:00,3587.305,2026-12-24 02:00:00+00:00,3644.5635954293,стоп,-0.0161
