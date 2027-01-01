@@ -7,20 +7,20 @@
   {
    "strategy": "crsi",
    "tf": "1h",
-   "oos_winrate": 0.6869565217391305,
-   "oos_pf": 1.480265576289255,
-   "oos_expectancy": 0.0007784964729232551,
-   "oos_trades": 230,
+   "oos_winrate": 0.683982683982684,
+   "oos_pf": 1.401750852235798,
+   "oos_expectancy": 0.0006673905776301268,
+   "oos_trades": 231,
    "is_pf": 0.7831935001916849,
    "test": true
   },
   {
    "strategy": "scalp_05_3",
    "tf": "4h",
-   "oos_winrate": 0.8645833333333334,
-   "oos_pf": 1.337445157666892,
-   "oos_expectancy": 0.0010199507193930913,
-   "oos_trades": 96,
+   "oos_winrate": 0.865979381443299,
+   "oos_pf": 1.356062189932153,
+   "oos_expectancy": 0.0010651268817751347,
+   "oos_trades": 97,
    "is_pf": 0.982016154167982,
    "test": true
   },
@@ -28,8 +28,8 @@
    "strategy": "scalp_03_6",
    "tf": "4h",
    "oos_winrate": 0.9722222222222222,
-   "oos_pf": 2.2102086831870857,
-   "oos_expectancy": 0.0014123790160687018,
+   "oos_pf": 2.2067691861252166,
+   "oos_expectancy": 0.0014083649368908685,
    "oos_trades": 108,
    "is_pf": 0.7972034740175575,
    "test": true
@@ -37,9 +37,9 @@
   {
    "strategy": "supertrend",
    "tf": "4h",
-   "oos_winrate": 0.42857142857142855,
-   "oos_pf": 1.6464565134082598,
-   "oos_expectancy": 0.004409422678845193,
+   "oos_winrate": 0.40476190476190477,
+   "oos_pf": 1.6066060170431453,
+   "oos_expectancy": 0.004140659621102193,
    "oos_trades": 42,
    "is_pf": 1.0462744189911042,
    "test": true
@@ -47,20 +47,20 @@
   {
    "strategy": "donchian",
    "tf": "4h",
-   "oos_winrate": 0.3875968992248062,
-   "oos_pf": 1.395222188383219,
-   "oos_expectancy": 0.0027401433543122436,
-   "oos_trades": 129,
+   "oos_winrate": 0.3769230769230769,
+   "oos_pf": 1.3202319843966503,
+   "oos_expectancy": 0.00232361644325443,
+   "oos_trades": 130,
    "is_pf": 1.1143270354083974,
    "test": true
   },
   {
    "strategy": "ibs",
    "tf": "1d",
-   "oos_winrate": 0.7758620689655172,
-   "oos_pf": 1.456681451959967,
-   "oos_expectancy": 0.002913574480549236,
-   "oos_trades": 58,
+   "oos_winrate": 0.7796610169491526,
+   "oos_pf": 1.5717427807460471,
+   "oos_expectancy": 0.003540616184530355,
+   "oos_trades": 59,
    "is_pf": 1.0025371999719968,
    "test": true
   }
